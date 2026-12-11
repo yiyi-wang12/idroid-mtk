@@ -237,8 +237,17 @@ static void serve(int fd) {
       for (int i = 0; slot < 0 && i < kBuffers; ++i)
         if (!g_buffers[i].buffer) slot = i;
       if (slot < 0) slot = (int)(id % kBuffers);
-      if (g_buffers[slot].buffer) AHardwareBuffer_release(g_buffers[slot].buffer);
-      g_buffers[slot] = (struct Buffer){id, buffer, p.c, p.d};
+      if (g_buffers[slot].buffer && g_buffers[slot].id == id) {
+        // The same buffer again (the host forgets what this end knows while the panel has no
+        // surface): the handle held stays. Both carry the buffer's id, which SurfaceFlinger
+        // caches the layer's buffers by; releasing the held one would uncache the id while the
+        // new handle is sent as cached, and each frame in it would be lost ("invalid buffer id").
+        AHardwareBuffer_release(buffer);
+        g_buffers[slot].width = p.c, g_buffers[slot].height = p.d;
+      } else {
+        if (g_buffers[slot].buffer) AHardwareBuffer_release(g_buffers[slot].buffer);
+        g_buffers[slot] = (struct Buffer){id, buffer, p.c, p.d};
+      }
       pthread_mutex_unlock(&g_lock);
     } else if (p.magic == kDisplayFrame) {
       pthread_mutex_lock(&g_lock);
