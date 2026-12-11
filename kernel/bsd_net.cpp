@@ -694,6 +694,25 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
     }
     fclose(f);
   }
+  // On Android the guest runs inside the app's untrusted_app SELinux domain: the
+  // connect to /dev/socket/dnsproxyd above is denied, and there is no host
+  // /etc/resolv.conf, so both sources above come up empty and every guest lookup
+  // fails (Weather / Browser / App Store report "no internet connection"). Apps
+  // holding INTERNET may still send UDP/53, so fall back to public resolvers.
+  if (nservers == 0) {
+    static const char* kPublicResolvers[] = {"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1"};
+    for (const char* ip : kPublicResolvers) {
+      in_addr v4{};
+      if (inet_pton(AF_INET, ip, &v4) != 1) continue;
+      auto* sa = reinterpret_cast<sockaddr_in*>(&servers[nservers].addr);
+      sa->sin_family = AF_INET;
+      sa->sin_port = htons(53);
+      sa->sin_addr = v4;
+      servers[nservers].len = sizeof(sockaddr_in);
+      servers[nservers].family = AF_INET;
+      ++nservers;
+    }
+  }
   if (nservers == 0) return;
 
   uint8_t pkt[512];
