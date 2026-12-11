@@ -2,7 +2,7 @@
   <img src="assets/idroid-logo.svg" alt="iDroid" width="96" height="96">
 </p>
 
-<h1 align="center">iDroid</h1>
+<h1 align="center">iDroid-mtk</h1>
 
 <p align="center">
   Run unmodified iOS natively on Android, inside an ordinary app.<br>
@@ -190,3 +190,8 @@ Other people's work in the repository and in the app stays under its own license
 
 Contributions are under the license of the files they change, signed off under the
 Developer Certificate of Origin: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Powered by:
+
+- Qwen 4 35B A3B UD IQ4 XS
+- DeepSeek Harness
