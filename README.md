@@ -190,6 +190,8 @@ Other people's work in the repository and in the app stays under its own license
 
 Contributions are under the license of the files they change, signed off under the
 Developer Certificate of Origin: [CONTRIBUTING.md](CONTRIBUTING.md).
+
 Powered by:
--Qwen 4 35B A3B UD IQ4 XS
--DeepSeek Harness
+
+- Qwen 4 35B A3B UD IQ4 XS
+- DeepSeek Harness
