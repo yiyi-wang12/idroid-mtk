@@ -135,9 +135,16 @@ static void load_real(void)
         mlog("dlsym(vkGetInstanceProcAddr) failed, shim idle");
         return;
     }
-    g_real_gdpa = (PFN_vkGetDeviceProcAddr)g_real_gipa(NULL, "vkGetDeviceProcAddr");
+    /* The loader exports vkGetDeviceProcAddr as a symbol. Asking for it
+     * through vkGetInstanceProcAddr with a NULL instance is what Android
+     * 17's loader answers NULL to, which left the device wrappers calling
+     * a NULL pointer (the v0.0.3 crash on the G925). Symbol first, then
+     * the NULL-instance query, then ensure_gdpa() once an instance exists. */
+    g_real_gdpa = (PFN_vkGetDeviceProcAddr)dlsym(g_real, "vkGetDeviceProcAddr");
     if (!g_real_gdpa)
-        mlog("vkGetDeviceProcAddr unavailable through the loader");
+        g_real_gdpa = (PFN_vkGetDeviceProcAddr)g_real_gipa(NULL, "vkGetDeviceProcAddr");
+    if (!g_real_gdpa)
+        mlog("vkGetDeviceProcAddr unavailable through the loader; resolving it lazily");
     const char* off = getenv("IDROID_MALI_COMPAT");
     if (off && (!strcmp(off, "0") || !strcmp(off, "false") || !strcmp(off, "no")))
         g_disabled = 1;
@@ -163,6 +170,19 @@ static PFN_vkVoidFunction real_gipa(const char* name)
     if (!g_real_gipa)
         return NULL;
     return g_real_gipa(g_instance, name);
+}
+
+/* vkGetDeviceProcAddr, resolved lazily: a valid instance's gipa hands it
+ * out even where the NULL-instance query (and, on some loaders, the
+ * symbol) does not. Called before the first device-level use; once set,
+ * later calls return at once. */
+static void ensure_gdpa(void)
+{
+    if (g_real_gdpa || !g_real_gipa)
+        return;
+    g_real_gdpa = (PFN_vkGetDeviceProcAddr)g_real_gipa(g_instance, "vkGetDeviceProcAddr");
+    if (g_real_gdpa)
+        mlog("vkGetDeviceProcAddr resolved through the instance");
 }
 
 /* ------------------------------------------------------- driver capability */
@@ -972,8 +992,11 @@ static VkResult VKAPI_CALL my_vkCreateInstance(const VkInstanceCreateInfo* ci,
     if (!real)
         return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r = real(ci, a, out);
-    if (r == VK_SUCCESS && out)
-        g_instance = *out;
+    if (r == VK_SUCCESS) {
+        if (out)
+            g_instance = *out;
+        ensure_gdpa(); /* the instance is cached now; get vkGetDeviceProcAddr */
+    }
     return r;
 }
 
@@ -1106,6 +1129,7 @@ static VkResult VKAPI_CALL my_vkCreateDevice(VkPhysicalDevice phys,
                                              VkDevice* out)
 {
     ensure_loaded();
+    ensure_gdpa();
     query_caps(phys);
     PFN_vkCreateDevice real = (PFN_vkCreateDevice)real_gipa("vkCreateDevice");
     if (!real)
@@ -1164,11 +1188,19 @@ static VkResult VKAPI_CALL my_vkCreateDevice(VkPhysicalDevice phys,
                 }
             }
         } else if (!g_caps.have_robustness2_ext) {
-            for (const VkBaseInStructure* s = head; s; s = s->pNext)
+            /* A robustness2 struct deeper in the chain would meet a driver
+             * that lacks the extension (VK_ERROR_FEATURE_NOT_PRESENT):
+             * unlink it in place. The chain belongs to the caller and is
+             * read no more once CreateDevice returns. */
+            VkBaseInStructure* prev = NULL;
+            for (VkBaseInStructure* s = (VkBaseInStructure*)head; s;
+                 prev = s, s = (VkBaseInStructure*)s->pNext)
                 if (s->sType ==
-                    VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT) {
-                    mlog("warning: robustness2 struct deeper in pNext chain "
-                         "passed through unmodified; device creation may fail");
+                        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT &&
+                    prev) {
+                    prev->pNext = s->pNext;
+                    mlog("warning: unlinked a deep robustness2 struct from "
+                         "the pNext chain");
                     break;
                 }
         }
@@ -1191,24 +1223,29 @@ static VkResult VKAPI_CALL my_vkCreateDevice(VkPhysicalDevice phys,
     ds.phys = phys;
     ds.emulate_nulls = emulate_nulls;
     ds.emulate_dual_src = emulate_dual;
-    ds.real.update_descriptor_sets =
-        (PFN_vkUpdateDescriptorSets)g_real_gdpa(*out, "vkUpdateDescriptorSets");
-    ds.real.update_with_template =
-        (PFN_vkUpdateDescriptorSetWithTemplateKHR)
-            g_real_gdpa(*out, "vkUpdateDescriptorSetWithTemplateKHR");
-    if (!ds.real.update_with_template)
+    if (g_real_gdpa) {
+        ds.real.update_descriptor_sets =
+            (PFN_vkUpdateDescriptorSets)g_real_gdpa(*out, "vkUpdateDescriptorSets");
         ds.real.update_with_template =
             (PFN_vkUpdateDescriptorSetWithTemplateKHR)
-                g_real_gdpa(*out, "vkUpdateDescriptorSetWithTemplate");
-    ds.real.push_descriptor_set =
-        (PFN_vkCmdPushDescriptorSetKHR)
-            g_real_gdpa(*out, "vkCmdPushDescriptorSetKHR");
-    ds.real.push_with_template =
-        (PFN_vkCmdPushDescriptorSetWithTemplateKHR)
-            g_real_gdpa(*out, "vkCmdPushDescriptorSetWithTemplateKHR");
-    ds.real.create_graphics_pipelines =
-        (PFN_vkCreateGraphicsPipelines)
-            g_real_gdpa(*out, "vkCreateGraphicsPipelines");
+                g_real_gdpa(*out, "vkUpdateDescriptorSetWithTemplateKHR");
+        if (!ds.real.update_with_template)
+            ds.real.update_with_template =
+                (PFN_vkUpdateDescriptorSetWithTemplateKHR)
+                    g_real_gdpa(*out, "vkUpdateDescriptorSetWithTemplate");
+        ds.real.push_descriptor_set =
+            (PFN_vkCmdPushDescriptorSetKHR)
+                g_real_gdpa(*out, "vkCmdPushDescriptorSetKHR");
+        ds.real.push_with_template =
+            (PFN_vkCmdPushDescriptorSetWithTemplateKHR)
+                g_real_gdpa(*out, "vkCmdPushDescriptorSetWithTemplateKHR");
+        ds.real.create_graphics_pipelines =
+            (PFN_vkCreateGraphicsPipelines)
+                g_real_gdpa(*out, "vkCreateGraphicsPipelines");
+    } else {
+        mlog("warning: vkGetDeviceProcAddr unavailable; descriptor writes "
+             "will not reach the driver");
+    }
 
     if (emulate_nulls)
         init_standins(&ds);
@@ -1554,6 +1591,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice dev,
                                                              const char* name)
 {
     ensure_loaded();
+    ensure_gdpa();
     if (!g_real_gdpa)
         return NULL;
     if (shim_active()) {
