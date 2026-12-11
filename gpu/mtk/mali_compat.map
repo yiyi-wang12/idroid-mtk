@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# libidroid_mali.so's exports (mali_compat.c): the loader surface a Vulkan runtime opens
+# the loader by. Its soname is libvulkan.so.1, the first name metal2vulkan's runtime opens
+# a loader by (as gpu/host/vulkan_shim.c's is), so once gpu-host has loaded it, or the
+# compile helpers have it preloaded (LD_PRELOAD), it is the loader the runtime finds, and
+# it hands every call it does not rewrite to the system's own loader (dlopen "libvulkan.so").
+{
+  global:
+    vkGetInstanceProcAddr;
+    vkGetDeviceProcAddr;
+    vkCreateInstance;
+    vkEnumerateInstanceVersion;
+    vkEnumerateInstanceExtensionProperties;
+    vkEnumerateInstanceLayerProperties;
+  local:
+    *;
+};

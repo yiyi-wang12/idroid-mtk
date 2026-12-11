@@ -16,3 +16,7 @@ drivers). For build instructions, architecture overview, and test commands, see
   Snapdragon 8 Gen 2 is below metal2vulkan's floor, how `gpu-host --driver` loads Turnip through
   libadrenotools, the optional calibrated timestamps, and the `TP_UBWC_FLAG_HINT` mismatch behind
   diamond-shaped black dots.
+- [The Mali compat layer for Dimensity GPUs below the floor](mali-dimensity.md) — why Mali
+  drivers before r44 (the Mali-G720's and Mali-G925's) are below metal2vulkan's floor, how
+  `gpu-host --mali` stands in for `VK_EXT_robustness2::nullDescriptor` and rewrites second-source
+  blends, what it keeps honest, and the `probe-mali` check.

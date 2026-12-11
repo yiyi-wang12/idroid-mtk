@@ -11,6 +11,10 @@ SDK="${ANDROID_HOME:-$HOME/dev/env/android-sdk}"
 BT="$SDK/build-tools/$(ls "$SDK/build-tools" | sort -V | tail -1)"
 JAR="$SDK/platforms/android-36/android.jar"
 O=build/apk
+# d8 and apksigner: the build-tools' own scripts where they are there, and their jars through
+# java where a Windows SDK ships only the .bat wrappers (the same calls those .bat make).
+if [ -x "$BT/d8" ]; then D8="$BT/d8"; else D8="java -cp $BT/lib/d8.jar com.android.tools.r8.D8"; fi
+if [ -x "$BT/apksigner" ]; then APKSIGNER="$BT/apksigner"; else APKSIGNER="java -jar $BT/lib/apksigner.jar"; fi
 # The version, from git: the name is the last tag's ("v0.3" makes 0.3), with what came after
 # it as git describe says it ("0.3-2-gabc1234", "-dirty" with uncommitted changes); the code
 # is the number of commits, which only grows. Without git (a source archive) VERSION_NAME and
@@ -25,10 +29,13 @@ if [ -z "$VERSION_CODE" ]; then
 fi
 rm -rf "$O" && mkdir -p "$O/classes" "$O/dex" "$O/gen"
 "$BT/aapt2" compile --dir app/res -o "$O/res.zip"
+# R goes to dev.idroid.panel, where the Java code is, whatever the manifest's package is
+# (the JNI names and run-as use it too): --custom-package says so to aapt2.
 "$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
+  --custom-package dev.idroid.panel \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$O/res.zip"
 javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/classes" $(find app/src "$O/gen" -name '*.java')
-"$BT/d8" --lib "$JAR" --min-api 26 --output "$O/dex" $(find "$O/classes" -name '*.class')
+$D8 --lib "$JAR" --min-api 26 --output "$O/dex" $(find "$O/classes" -name '*.class')
 (cd "$O/dex" && zip -q -j ../base.apk classes.dex)
 mkdir -p "$O/lib/arm64-v8a"
 cp build/android/ikernel "$O/lib/arm64-v8a/libikernel.so"
@@ -66,6 +73,14 @@ if [ -f build/gpu/host/bin/gpu-host ] && [ -d build/gpu/bundle/reims-graphics.bu
     (cd "$O" && zip -q base.apk $DRIVER_LIBS)
   else
     echo "build-apk.sh: no build/gpu/driver: no Turnip where the device's driver is below the floor"
+  fi
+  # The Mali compat layer (scripts/build-gpu.sh mtk), which the host takes on an MTK device
+  # whose own driver is below the floor (app/src/.../Gpu.java, gpu/mtk/mali_compat.c).
+  if [ -f build/gpu/mtk/libidroid_mali.so ]; then
+    cp build/gpu/mtk/libidroid_mali.so "$O/lib/arm64-v8a/"
+    (cd "$O" && zip -q base.apk lib/arm64-v8a/libidroid_mali.so)
+  else
+    echo "build-apk.sh: no build/gpu/mtk: no Mali compat layer where an MTK device's driver is below the floor"
   fi
 else
   echo "build-apk.sh: no build/gpu: the app will draw on the CPU"
@@ -134,6 +149,6 @@ mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
 KS=build/debug.keystore
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias debug -keyalg RSA \
   -keysize 2048 -validity 10000 -dname "CN=iDroid debug" >/dev/null 2>&1
-"$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$O/idroid.apk" "$O/aligned.apk"
+$APKSIGNER sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$O/idroid.apk" "$O/aligned.apk"
 ls -l "$O/idroid.apk"
 echo "build-apk.sh: version $VERSION_NAME ($VERSION_CODE)"

@@ -30,6 +30,7 @@ same thing as adb's shell user, for development.
 | --- | --- |
 | `gpu/patches/` | this tree's changes to the two upstream sources, each against one commit, a series of patches for each, one change a patch: `reims-vgpu/` (the library's Android port, its Android window, the bundle's iOS changes) and `metal2vulkan/` (driver workarounds, the floor's optional features, the XR10 blends). `reims-vgpu/prepare.sh` runs `android-as-linux.py`, the mechanical first step of the port, on the pinned commit before the series: the patches hold only what was written by hand ([The patches](#the-patches)) |
 | `gpu/host/` | `gpu-host`, and `vulkan_shim.c`, the Vulkan loader of a host given `--driver` (Turnip through libadrenotools, [docs/gpu/adreno-740-turnip.md](../docs/gpu/adreno-740-turnip.md)) |
+| `gpu/mtk/` | `mali_compat.c`, the compat layer of a host given `--mali` (stands in for `VK_EXT_robustness2::nullDescriptor` on Mali drivers below the floor, [docs/gpu/mali-dimensity.md](../docs/gpu/mali-dimensity.md)), and `probe-device.c`, its floor check |
 | `gpu/bundle/compat/` | what the iOS SDK lacks for the bundle's build: a few headers, and the link stub of the private IOGPU framework; `watch/`: two constants of Metal that watchOS's does not export, for the watch's bundle (the same objects linked once more and marked as watchOS's, `build/gpu/bundle-watch`, which `build-apk.sh` packs as `assets/gpu-watch`) |
 | `gpu/record/` | `record-device.c` writes what a driver reads of a device before it opens a context; `adreno840.igdv` is that record of an Adreno 840 (ikernel `--gpu-record FILE` answers the bundle from it with no host: a device object and nothing drawn) |
 | `gpu/tests/` | tests run on the device |
@@ -89,6 +90,12 @@ device's own driver first again). The `driver` part needs Meson, Python's mako, 
 bison, glslangValidator and CMake; `TURNIP=FILE` takes a `libvulkan_freedreno.so` built elsewhere,
 with `TURNIP_NOTICES=FILE`, its notices (its Mesa, and the copyright notices and terms of what is
 built into it).
+
+Where the device is an MTK one whose own driver is below the floor for want of
+`VK_EXT_robustness2::nullDescriptor` (Mali before r44), the app tries the Mali compat layer next
+(`--mali`, `scripts/build-gpu.sh mtk`, which `build-apk.sh` packs as a native library when
+built): the layer stands in for that one extension and the floor passes, with no change in the
+runtime ([docs/gpu/mali-dimensity.md](../docs/gpu/mali-dimensity.md)).
 
 Where the host does not start (no GPU the library takes, a package built without
 `build/gpu`), the app boots iOS on the CPU as before. An empty file `no-gpu` in the
@@ -272,7 +279,9 @@ required floor (`robustImageAccess2`, `shaderClipDistance`,
 `shaderTessellationAndGeometryPointSize`, `multiViewport`,
 `vertexPipelineStoresAndAtomics`) and keeps `VK_EXT_external_memory_host` pointer imports
 restricted to `HOST_COHERENT` memory types so cross-process IOSurface transfers continue
-through `reims-vgpu`'s Vulkan-mapped copy fallback.
+through `reims-vgpu`'s Vulkan-mapped copy fallback. Where a driver does not report it, the Mali
+compat layer (`gpu/mtk/`, `gpu-host --mali`) stands in for `nullDescriptor` so the floor passes
+([docs/gpu/mali-dimensity.md](../docs/gpu/mali-dimensity.md)).
 
 See [docs/gpu/in-place-attachment-reads.md](../docs/gpu/in-place-attachment-reads.md) for
 the full root-cause breakdown, standalone Vulkan reproducer table, compatibility
@@ -358,3 +367,7 @@ Turnip is Mesa's, under the MIT license; libadrenotools and its linkernsbypass a
 under the BSD 2-clause license. Neither is in this repository: `scripts/gpu-sources.sh` fetches
 them, and `scripts/build-apk.sh` adds their licenses to the package's notices
 (`build/gpu/driver/LICENSES.txt`).
+
+`gpu/mtk/mali_compat.c` is this repository's own, GPL-3.0-or-later, written clean room against
+the designs of MaliBridge, DroidDeck and LeeGao's Vulkan shim (no code copied;
+[docs/gpu/mali-dimensity.md](../docs/gpu/mali-dimensity.md)).

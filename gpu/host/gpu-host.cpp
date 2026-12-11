@@ -2965,11 +2965,40 @@ static bool use_driver(const char* dir) {
   return true;
 }
 
+// --mali: for MTK/Mali devices whose Vulkan driver is below metal2vulkan's floor (Mali before
+// r44, G720 and G925, has no VK_EXT_robustness2's nullDescriptor, which the floor requires),
+// libidroid_mali.so beside this program (gpu/mtk/mali_compat.c) stands in for what it can: it
+// advertises the extension, emulates null descriptor writes with a stand-in resource, and hands
+// every other call to the system's loader. Its soname is libvulkan.so.1, the first name
+// metal2vulkan's runtime opens, so loaded here first it is the one the library finds; the
+// library's compile helpers, processes of their own that open a device too, preload it
+// (LD_PRELOAD), so they see the same device. Where it is absent or does not load, the host
+// starts as without --mali and the bundle falls back to the CPU as it always has: the floor is
+// the device's own either way.
+static bool use_mali_compat() {
+  char exe[4096];
+  ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+  if (n <= 0) return false;
+  exe[n] = 0;
+  const char* slash = strrchr(exe, '/');
+  if (!slash) return false;
+  std::string here(exe, slash - exe + 1);
+  std::string shim = here + "libidroid_mali.so";
+  if (!dlopen(shim.c_str(), RTLD_NOW | RTLD_GLOBAL)) {
+    fprintf(stderr, "gpu-host: --mali: %s: without it\n", dlerror());
+    return false;
+  }
+  setenv("LD_PRELOAD", shim.c_str(), 1);
+  fprintf(stderr, "gpu-host: Mali compat layer: %s\n", shim.c_str());
+  return true;
+}
+
 int main(int argc, char** argv) {
   exit_on_sigterm();
   int arg = 1;
   const char* relay = nullptr;
   const char* driver = nullptr;
+  bool mali = false;
   uint32_t mode_width = 1170, mode_height = 2532;
   uint64_t surface_ram_mib = 1024;
   for (; arg < argc && argv[arg][0] == '-'; arg++) {
@@ -2999,6 +3028,8 @@ int main(int argc, char** argv) {
       free(pair);
     } else if (!strcmp(argv[arg], "--driver") && arg + 1 < argc) {
       driver = argv[++arg];
+    } else if (!strcmp(argv[arg], "--mali")) {
+      mali = true;
     } else if (!strcmp(argv[arg], "--no-batch")) {
       g_batch = false;
     } else {
@@ -3007,7 +3038,7 @@ int main(int argc, char** argv) {
   }
   if (argc - arg != 1) {
     fprintf(stderr,
-            "usage: gpu-host [-v] [--trace|--trace-draws] [--display RELAY [--mode WxH]] [--surface-ram MiB] [--no-batch] [--driver DIR] SOCKET\n"
+            "usage: gpu-host [-v] [--trace|--trace-draws] [--display RELAY [--mode WxH]] [--surface-ram MiB] [--no-batch] [--driver DIR | --mali] SOCKET\n"
             "  SOCKET           \"@name\" is a socket in the abstract namespace\n"
             "  --surface-ram N  the IOSurfaces' memory, which the GPU uses in place: N MiB (1024; 0: none,\n"
             "                   every surface is copied)\n"
@@ -3020,12 +3051,21 @@ int main(int argc, char** argv) {
             "  --no-batch       the bundle's creates and destroys one a call, not held and sent together\n"
             "  --driver DIR     Vulkan through the driver in DIR (libvulkan_freedreno.so) in place of the\n"
             "                   device's own, by libidroid_vulkan.so beside this program\n"
+            "  --mali           on MTK/Mali below the floor, stand in for what the driver lacks by\n"
+            "                   libidroid_mali.so beside this program (gpu/mtk/); an error with --driver\n"
             "  --display RELAY  the panel's pictures go to the app as the GPU's buffers; RELAY is the\n"
             "                   command that runs the display link's relay as the app's user\n");
     return 2;
   }
+  if (mali && driver) {
+    fprintf(stderr,
+            "gpu-host: --mali and --driver are alternatives: one stands in for the device's\n"
+            "driver, the other swaps it\n");
+    return 2;
+  }
   const char* path = argv[arg];
   if (driver && !use_driver(driver)) return 1;
+  if (mali) use_mali_compat();
   signal(SIGPIPE, SIG_IGN);
   sockaddr_un addr = {};
   addr.sun_family = AF_UNIX;

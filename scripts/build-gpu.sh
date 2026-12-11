@@ -27,6 +27,12 @@
 #           libvulkan_freedreno.so built elsewhere, with TURNIP_NOTICES=FILE, its notices (the
 #           Mesa it was built from, and the copyright notices and terms of what is built into
 #           it), which LICENSES.txt carries in place of those this build collects.
+#   mtk     the Mali compat layer (gpu/mtk/mali_compat.c) and its probe (gpu/mtk/probe-device.c),
+#           for MTK/Mali devices whose Vulkan driver is below metal2vulkan's floor (Mali before
+#           r44, G720 and G925, has no VK_EXT_robustness2's nullDescriptor, which the floor
+#           requires): libidroid_mali.so, whose soname is libvulkan.so.1, the first name
+#           metal2vulkan's runtime opens, and probe-mali, in build/gpu/mtk, which build-apk.sh
+#           packs beside the host (docs/gpu/mali-dimensity.md).
 set -eu
 . "$(dirname "$0")/../gpu/env.sh"
 DIST=$GPU_OUT/dist
@@ -271,6 +277,23 @@ CROSS
     "$NDK_BIN/llvm-strip" -o "$1/libvulkan_freedreno.so" "$M/build/src/freedreno/vulkan/libvulkan_freedreno.so"
 }
 
+# The Mali compat layer and its probe (gpu/mtk/), for MTK/Mali devices whose Vulkan driver is
+# below metal2vulkan's floor: the layer stands in for VK_EXT_robustness2's nullDescriptor (Mali
+# before r44 lacks it), hands every other call to the system's loader, and its soname names it
+# libvulkan.so.1, the first name metal2vulkan's runtime opens (docs/gpu/mali-dimensity.md).
+build_mtk() {
+    local M=$GPU_OUT/mtk
+    mkdir -p "$M"
+    "$CC_aarch64_linux_android" -std=c11 -O2 -fPIC -Wall -Wextra -Werror \
+        -c "$REPO/gpu/mtk/mali_compat.c" -o "$M/mali_compat.o"
+    "$CC_aarch64_linux_android" -shared -fPIC -O2 -o "$M/libidroid_mali.so" "$M/mali_compat.o" \
+        -Wl,-soname,libvulkan.so.1 -Wl,--version-script,$REPO/gpu/mtk/mali_compat.map -ldl
+    "$NDK_BIN/llvm-strip" "$M/libidroid_mali.so"
+    "$CC_aarch64_linux_android" -std=c11 -O2 -Wall -Wextra -Werror \
+        "$REPO/gpu/mtk/probe-device.c" -o "$M/probe-mali" -ldl
+    echo "built $M"
+}
+
 [ $# -gt 0 ] || set -- lib bundle host
 for part in "$@"; do
     case "$part" in
@@ -279,6 +302,7 @@ for part in "$@"; do
         host) build_host ;;
         record) build_record ;;
         driver) build_driver ;;
-        *) echo "build-gpu.sh: no part '$part' (lib, bundle, host, record, driver)" >&2; exit 2 ;;
+        mtk) build_mtk ;;
+        *) echo "build-gpu.sh: no part '$part' (lib, bundle, host, record, driver, mtk)" >&2; exit 2 ;;
     esac
 done

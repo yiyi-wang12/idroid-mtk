@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds only the iOS Metal bundle (build-gpu.sh's bundle target) on the cloud Mac
+# .github/workflows/apk.yml uses for the full APK, and keeps it as the run's artifact:
+# scripts/build-apk.sh packs build/gpu/bundle into the APK's assets, and that is the one
+# part of the GPU path no Linux machine can build (Xcode). Start it from the Actions tab.
+name: iOS bundle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    # The label apk.yml runs on: the image's Xcode 27, whose iOS SDK is above the
+    # bundle's 27.0 deployment target. (macos-26 would work only with a lower one.)
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Xcode
+        run: |
+          set -x
+          ls -d /Applications/Xcode*.app || true
+          XCODE=/Applications/Xcode_27.2.app
+          if [ ! -d "$XCODE" ]; then
+              # The image's 27.x moved on: take the newest one it has.
+              XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | python3 -c 'import sys,re; apps=[l.strip() for l in sys.stdin if l.strip()]; key=lambda p: tuple(int(x) for x in re.findall(r"\d+", p.split("Xcode_")[1].split(".app")[0])[:3]); print(max(apps, key=key) if apps else "")')
+          fi
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          echo "DEVELOPER_DIR=$XCODE/Contents/Developer" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      # The bundle is kept whole, and not built where nothing of its inputs changed
+      # (.github/workflows/apk.yml caches it the same way for the APK's build).
+      - uses: actions/cache@v6
+        id: bundle
+        with:
+          path: |
+            build/gpu/bundle/reims-graphics.bundle
+            build/gpu/bundle-watch/reims-graphics.bundle
+          key: bundle-${{ hashFiles('scripts/gpu-sources.sh', 'gpu/patches/**', 'gpu/bundle/**', 'gpu/env.sh', 'scripts/build-gpu.sh', '.github/workflows/bundle.yml') }}
+
+      - name: GPU sources
+        run: |
+          set -x
+          # mesa is the Turnip driver's source, Adreno only; the bundle never builds it,
+          # and dropping it keeps the clone small (scripts/gpu-sources.sh's SOURCES).
+          sed -i.bak -e '/^mesa https/d' -e 's/^\(libadrenotools [^"]*\)$/\1"/' scripts/gpu-sources.sh
+          rm -f scripts/gpu-sources.sh.bak
+          bash scripts/gpu-sources.sh
+
+      - name: Bundle
+        if: steps.bundle.outputs.cache-hit != 'true'
+        run: |
+          set -x
+          JOBS=$(sysctl -n hw.ncpu) bash scripts/build-gpu.sh bundle
+          codesign -dvv build/gpu/bundle/reims-graphics.bundle 2>&1 | head -5
+
+      - name: Stage the artifact
+        run: |
+          set -x
+          mkdir -p out
+          cp -a build/gpu/bundle/reims-graphics.bundle out/
+          if [ -d build/gpu/bundle-watch/reims-graphics.bundle ]; then
+              cp -a build/gpu/bundle-watch/reims-graphics.bundle out/reims-graphics-watch.bundle
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reims-graphics-bundle
+          path: out/
+          if-no-files-found: error

@@ -17,7 +17,7 @@ Facts to get right when describing iDroid:
 - Kernel: Linux 5.13 or later; 5.10 is enough where the processor has no PAuth.
 - Memory: 8 GB.
 - Free storage: 50 GB, or about 39 GB when installing from an IPSW file already on the phone.
-- GPU: optional. Metal is translated to Vulkan on supported GPUs (Qualcomm Adreno today, at up to 120 FPS). On Mali and PowerVR, iOS draws on the processor, which works but is slow.
+- GPU: optional. Metal is translated to Vulkan on supported GPUs (Qualcomm Adreno and recent ARM Mali drivers, at up to 120 FPS). On older Mali drivers and on PowerVR, iOS draws on the processor, which works but is slow.
 - No root, no unlocked bootloader, no computer (except ADB for the child-process limit on Android 12).
 
 ## What works today
