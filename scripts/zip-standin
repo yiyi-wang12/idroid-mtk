@@ -1,0 +1,31 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# zip(1) stand-in for machines without zip (Git for Windows ships none), mapping
+# the calls scripts/build-apk.sh makes onto 7-Zip's zip writer. The script always
+# zips with relative paths (it cds into the archive's directory first), its only
+# -j call adds a bare filename, and -r is 7-Zip's default, so the mapping is
+# direct. Use only where a real zip does not exist: copy this file to a directory
+# ahead of PATH under the name "zip", e.g.
+#   mkdir -p build/bin && cp scripts/zip-standin build/bin/zip && chmod +x build/bin/zip
+#   PATH="$PWD/build/bin:$PATH" scripts/build-apk.sh
+SEVENZ="/c/Program Files/7-Zip/7z.exe"
+[ -x "$SEVENZ" ] || SEVENZ="C:/Program Files/7-Zip/7z.exe"
+[ -x "$SEVENZ" ] || { echo "zip-standin: no 7-Zip at C:/Program Files/7-Zip/7z.exe" >&2; exit 127; }
+quiet=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    -q) quiet=1; shift ;;
+    -?*) shift ;;
+    *) break ;;
+  esac
+done
+if [ $# -lt 1 ]; then
+  echo "zip-standin: usage: zip [-q] [-j] [-r] ARCHIVE FILES..." >&2
+  exit 2
+fi
+arc=$1
+shift
+if [ "$quiet" = 1 ]; then
+  exec "$SEVENZ" a -tzip -bso0 -bsp0 "$arc" "$@"
+fi
+exec "$SEVENZ" a -tzip "$arc" "$@"
