@@ -63,6 +63,10 @@ public final class MainActivity extends Activity {
             finish();
             return;
         }
+        if (DebugFlags.DEBUG) {  // the debug build: the logs go where the user first chooses
+            DebugLogs.init(this);
+            if (!DebugLogs.hasTree(this)) DebugLogs.pick(this);
+        }
         BatteryLink.start(this);  // the phone's battery, for the iOS running here
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         // The whole screen, under the system bars and around a camera cutout, as the
@@ -91,6 +95,12 @@ public final class MainActivity extends Activity {
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
         Installer.handle(this, intent);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (DebugFlags.DEBUG) DebugLogs.onPicked(this, requestCode, data);
     }
 
     /** A completed back with no left-edge gesture takes iOS Home, or leaves an empty panel. */
