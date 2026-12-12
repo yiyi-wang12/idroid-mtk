@@ -14,8 +14,9 @@ public final class IdroidApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        if (!DebugFlags.DEBUG) return;  // release build: no debug toast, no live log
         try {  // so the run can be seen on screen even where no file can be written
-            android.widget.Toast.makeText(this, "iDroid 246 启动", android.widget.Toast.LENGTH_LONG).show();
+            android.widget.Toast.makeText(this, "iDroid 启动", android.widget.Toast.LENGTH_LONG).show();
         } catch (Throwable ignore) { }
         try {
             DebugLogs.earlyStart(this);
