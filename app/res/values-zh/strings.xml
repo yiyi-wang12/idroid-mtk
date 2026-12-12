@@ -137,6 +137,11 @@
     <string name="settings_watch_charger">手表放在充电器上</string>
     <string name="settings_watch_charger_on">开：随手机充电，闲置时进入床头钟模式</string>
     <string name="settings_watch_charger_off">关：戴在手上，使用电池</string>
+    <string name="settings_graphics">图形</string>
+    <string name="settings_cpu_drawing">CPU 渲染</string>
+    <string name="settings_cpu_drawing_on">开：跳过 GPU host，iOS 用 CPU 绘制。在驱动拒绝或卡住 bundle 管线的设备上更稳定。</string>
+    <string name="settings_cpu_drawing_off">关：设备有可用 GPU 时由 GPU host 绘制。</string>
+    <string name="settings_cpu_drawing_reboot">已保存 - 重启后生效</string>
     <string name="settings_device_busy">正在下载或安装固件，请先暂停或等它完成。</string>
     <string name="settings_feedback">反馈问题</string>
     <string name="settings_feedback_detail">在 GitHub 上提交：问题报告、提问或建议</string>

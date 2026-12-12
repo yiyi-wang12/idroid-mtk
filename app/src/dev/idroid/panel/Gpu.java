@@ -71,7 +71,9 @@ final class Gpu {
      * metal2vulkan's floor, its host is tried once more under the small floor (floor.rs,
      * `small`: ARM's Mali-G78 is over that one), and then draws for the apps alone, the window
      * server compositing on the CPU (`--gpu-not backboardd`; the translator refuses the
-     * two-plane blends it composites with).
+     * two-plane blends it composites with). A phone's Mali compat layer takes that small floor
+     * at once: on the G925 it stands in for, the full floor's host refuses the window server's
+     * pipelines and stalls their builds, which ends in backboardd's abort (see `start`).
      */
     static List<String> start(Context c, File home) {
         String libs = c.getApplicationInfo().nativeLibraryDir;
@@ -94,7 +96,13 @@ final class Gpu {
             boolean stuck = false;
             for (int pass = 0; pass < (watch ? 2 : 1) && !stuck; pass++)
             for (String id : drivers(c, home)) {
-                boolean small = pass == 1;
+                // The Mali compat layer stands in for a descriptor extension the GPU lacks. On
+                // the G925 it stands in for, the full floor's host refuses the window server's
+                // pipelines and stalls pipeline builds for minutes, ending in backboardd's
+                // abort (the editor's crash) and the Control Center's missing controls; under
+                // the small floor those stay on the CPU's drawing, where they do not meet it,
+                // and the apps draw with the GPU as before.
+                boolean small = pass == 1 || (id.equals(MALI) && !watch);
                 // The frames go to this app's window through the relay the package carries for a
                 // host of another user (the development boot's): for this one it only connects.
                 // For debugging, a file gpu-host.args beside the root, one argument a line: the
@@ -164,17 +172,18 @@ final class Gpu {
             boolean stuck = false;
             for (int pass = 0; pass < (watch ? 2 : 1) && !stuck; pass++)
             for (String id : drivers(c, null)) {
+                boolean small = pass == 1 || (id.equals(MALI) && !watch);  // start()'s rule
                 List<String> cmd = new ArrayList<>();
                 cmd.add(host.getPath());
                 cmd.addAll(driver(c, id));
                 Collections.addAll(cmd, "-v", SOCKET + "-probe");
                 long from = log.length();
-                Process p = launch(cmd, dir, log, pass == 1);
+                Process p = launch(cmd, dir, log, small);
                 boolean up = listens(p, log, from, SOCKET + "-probe");
                 boolean ended = end(p);
                 if (up) {
                     remember(c, home, id);
-                    return pass == 1 ? Probe.APPS : Probe.YES;
+                    return small ? Probe.APPS : Probe.YES;
                 }
                 if (!ended) { stuck = true; break; }
             }

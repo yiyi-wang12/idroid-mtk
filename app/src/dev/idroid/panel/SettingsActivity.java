@@ -21,6 +21,7 @@ import android.widget.TextView;
 import android.window.OnBackInvokedDispatcher;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 
@@ -152,6 +153,11 @@ public final class SettingsActivity extends Activity {
                     getString(on ? R.string.settings_watch_charger_on : R.string.settings_watch_charger_off),
                     v -> { BatteryLink.setWatchOnCharger(this, !on); go(Page.MAIN); });
         }
+        g = group(getString(R.string.settings_graphics));
+        boolean cpu = new File(Kernel.home(this), "no-gpu").exists();
+        row(g, getString(R.string.settings_cpu_drawing),
+                getString(cpu ? R.string.settings_cpu_drawing_on : R.string.settings_cpu_drawing_off),
+                v -> toggleCpuDrawing());
         g = group(null);
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
         logsDetail = row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail), v -> shareLogs());
@@ -159,6 +165,31 @@ public final class SettingsActivity extends Activity {
         g = group(null);
         row(g, getString(R.string.settings_about), null, v -> go(Page.ABOUT));
         row(g, getString(R.string.settings_licenses), null, v -> go(Page.LICENSES));
+    }
+
+    /**
+     * Turns the GPU host off or on for the next boot: a file `no-gpu` beside the root, the
+     * marker {@link Gpu} already checks before it launches a host. Some drivers refuse or
+     * stall on Metal pipelines the bundle needs (Mali-G925 r49p1 refuses backboardd's
+     * path_rect_frag_lph and stalls pipeline builds for minutes); where that happens the
+     * CPU's drawing is the stable one, and which of the two to boot with is the user's choice.
+     */
+    private void toggleCpuDrawing() {
+        File noGpu = new File(Kernel.home(this), "no-gpu");
+        try {
+            if (noGpu.exists()) {
+                if (!noGpu.delete())
+                    throw new IOException(noGpu + " was not removed");
+            } else if (!noGpu.createNewFile()) {
+                throw new IOException(noGpu + " was not created");
+            }
+        } catch (IOException e) {
+            android.widget.Toast.makeText(this, e.toString(), android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        android.widget.Toast.makeText(this, R.string.settings_cpu_drawing_reboot,
+                android.widget.Toast.LENGTH_LONG).show();
+        go(Page.MAIN);
     }
 
     /**
