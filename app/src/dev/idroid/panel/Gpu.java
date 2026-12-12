@@ -102,7 +102,7 @@ final class Gpu {
                 // abort (the editor's crash) and the Control Center's missing controls; under
                 // the small floor those stay on the CPU's drawing, where they do not meet it,
                 // and the apps draw with the GPU as before.
-                boolean small = pass == 1 || (id.equals(MALI) && !watch);
+                boolean small = pass == 1 || (id.equals("mali") && !watch);
                 // The frames go to this app's window through the relay the package carries for a
                 // host of another user (the development boot's): for this one it only connects.
                 // For debugging, a file gpu-host.args beside the root, one argument a line: the
@@ -172,7 +172,7 @@ final class Gpu {
             boolean stuck = false;
             for (int pass = 0; pass < (watch ? 2 : 1) && !stuck; pass++)
             for (String id : drivers(c, null)) {
-                boolean small = pass == 1 || (id.equals(MALI) && !watch);  // start()'s rule
+                boolean small = pass == 1 || (id.equals("mali") && !watch);  // start()'s rule
                 List<String> cmd = new ArrayList<>();
                 cmd.add(host.getPath());
                 cmd.addAll(driver(c, id));
