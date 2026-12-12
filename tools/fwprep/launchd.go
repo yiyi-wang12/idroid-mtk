@@ -15,7 +15,7 @@ import (
 // Bump whenever launchdDisabledLabels, launchdDisabledAppExtensions, or
 // launchdCoreKeepLabels changes so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v8\n"
+const launchdPruneVersion = "p1-2-v9\n"
 
 // Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
 // from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
@@ -136,10 +136,16 @@ var launchdDisabledLabels = []string{
 	"com.apple.ThreadCommissionerService",
 
 	// Siri / Speech / AI / MicroLocation / AppIntents.
+	// com.apple.siriactionsd is deliberately not here: it serves
+	// com.apple.siri.VoiceShortcuts.xpc, the service every Control Center control and App
+	// Intents widget serializes its intent through, and with it disabled each of them traps
+	// where issue #342's twelve traps land (a Xiaomi 15 kept all twelve with the daemon off).
+	// It is in launchdReenabledLabels - roots pruned by older fwpreps carry it in
+	// disabled.plist - and in launchdEagerLabels, since it is asked for in SpringBoard's boot
+	// window like chronod is.
 	"com.apple.sirittsd",
 	"com.apple.corespeechd",
 	"com.apple.generativeexperiencesd",
-	"com.apple.siriactionsd",
 	"com.apple.ospredictiond",
 	"com.apple.intelligentroutingd",
 	"com.apple.milod",
@@ -276,6 +282,11 @@ var launchdDisabledLabels = []string{
 //	com.apple.mobile.lockdown: lockdownd keeps the device's name (DeviceName in its
 //	data_ark.plist); Settings' About > Name sets it over /var/run/lockdown.sock, the local
 //	socket launchd makes for it, and without it a new name is not kept.
+//	com.apple.siriactionsd: App Intents' and Shortcuts' daemon. It serves
+//	com.apple.siri.VoiceShortcuts.xpc, through which Control Center controls and App Intents
+//	widgets serialize their intents; roots pruned by older fwpreps carry it in their
+//	disabled.plist, so every `fwprep job` deletes it from there. It is eager as well - see
+//	launchdEagerLabels.
 var launchdReenabledLabels = []string{
 	"com.apple.videocodecd",
 	"com.apple.nanoregistryd",
@@ -285,6 +296,7 @@ var launchdReenabledLabels = []string{
 	"com.apple.chronod",
 	"com.apple.locationd",
 	"com.apple.mobile.lockdown",
+	"com.apple.siriactionsd",
 }
 
 // Poster (wallpaper) AppExtensions removed from launchd.plist's AppExtensions table. None:
@@ -305,9 +317,20 @@ var launchdDisabledAppExtensions = []string{}
 //	StartTimerControlIntent: nilError" - and the widget traps at the same pc as the others:
 //	CalculatorWidget, BarcodeScannerWidgetExtension, WorldClockWidget and
 //	LauncherControlExtension, three rounds of four, and the Home Screen never gets an entry
-//	(issue #342, a Xiaomi 15 and a Galaxy S23 Ultra with the same twelve traps).
+//	(issue #342, a Xiaomi 15 and a Galaxy S23 Ultra with the same twelve traps). Its
+//	MachServices are com.apple.chronoservices, com.apple.chrono.controlcenter and
+//	com.apple.chrono.widgetcenterconnection - the ones Control Center controls and widgets
+//	connect to.
+//	com.apple.siriactionsd: serves com.apple.siri.VoiceShortcuts.xpc, through which those
+//	controls and widgets serialize their intents; asked for in the same SpringBoard boot
+//	window, and on demand in the firmware's job like chronod's.
+//
+// This firmware ships both with RunAtLoad false (24B156's launchd.plist.orig), so keeping the
+// firmware's attributes would leave them unstarted and the traps in place: the eager branch
+// below forces RunAtLoad on.
 var launchdEagerLabels = map[string]bool{
-	"com.apple.chronod": true,
+	"com.apple.chronod":      true,
+	"com.apple.siriactionsd": true,
 }
 
 // Core system daemons whose launchd.plist definitions stay completely untouched (eager
@@ -483,7 +506,13 @@ func pruneLaunchdDocFor(doc map[string]any, watch bool) {
 				continue
 			}
 			label, _ := job["Label"].(string)
-			if launchdCoreKeepLabels[label] || launchdEagerLabels[label] || (watch && watchKeepLabels[label]) {
+			if launchdCoreKeepLabels[label] || (watch && watchKeepLabels[label]) {
+				continue
+			}
+			if launchdEagerLabels[label] {
+				// Eager means started: the firmware ships these with RunAtLoad false, so
+				// forcing it on is what makes them eager (issue #342).
+				job["RunAtLoad"] = true
 				continue
 			}
 			if disabled[label] {

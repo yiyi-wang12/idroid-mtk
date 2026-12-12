@@ -110,11 +110,11 @@ func TestDNSJob(t *testing.T) {
 	}
 }
 
-// `fwprep job` on a root an older fwprep pruned, stamped or not: chronod and the posters come
-// back, without a firmware install. v7 is the stamp an installed root carries today, the one
-// the eager chronod job has to reach.
+// `fwprep job` on a root an older fwprep pruned, stamped or not: the eager daemons, siriactionsd
+// and the posters come back, without a firmware install. The stamps are the ones installed roots
+// carry; v8 is what a 24B156 root has today.
 func TestJobRepruneOldRoot(t *testing.T) {
-	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", ""} {
+	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", "p1-2-v8\n", ""} {
 		repruneOldRoot(t, stamp)
 	}
 }
@@ -153,12 +153,20 @@ func repruneOldRoot(t *testing.T, stamp string) {
 		}
 	}
 	const chronodKey = "/System/Library/LaunchDaemons/com.apple.chronod.plist"
+	const siriactionsdKey = "/System/Library/LaunchDaemons/com.apple.siriactionsd.plist"
 	const poster = "/System/Library/ExtensionKit/Extensions/CollectionsPoster.appex"
 	cache := filepath.Join(xpc, "launchd.plist")
+	// As the firmware ships them: both on demand, which is what makes the eager branch's
+	// forced RunAtLoad the thing that gets them started.
 	if err := writePlist(cache+".orig", map[string]any{
-		"LaunchDaemons": map[string]any{chronodKey: map[string]any{
-			"Label": "com.apple.chronod", "RunAtLoad": true,
-			"MachServices": map[string]any{"com.apple.chronoservices": true}}},
+		"LaunchDaemons": map[string]any{
+			chronodKey: map[string]any{
+				"Label": "com.apple.chronod", "RunAtLoad": false,
+				"MachServices": map[string]any{"com.apple.chronoservices": true}},
+			siriactionsdKey: map[string]any{
+				"Label": "com.apple.siriactionsd", "RunAtLoad": false,
+				"MachServices": map[string]any{"com.apple.siri.VoiceShortcuts.xpc": true}},
+		},
 		"AppExtensions": map[string]any{poster: map[string]any{}},
 	}); err != nil {
 		t.Fatal(err)
@@ -172,7 +180,7 @@ func repruneOldRoot(t *testing.T, stamp string) {
 			t.Fatal(err)
 		}
 	}
-	if err := writePlist(filepath.Join(db, "disabled.plist"), map[string]any{"com.apple.chronod": true}); err != nil {
+	if err := writePlist(filepath.Join(db, "disabled.plist"), map[string]any{"com.apple.chronod": true, "com.apple.siriactionsd": true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := jobCmd([]string{"-root", root}); err != nil {
@@ -185,7 +193,11 @@ func repruneOldRoot(t *testing.T, stamp string) {
 	}
 	job, ok := doc["LaunchDaemons"].(map[string]any)[chronodKey].(map[string]any)
 	if !ok || job["RunAtLoad"] != true || job["MachServices"] == nil {
-		t.Errorf("chronod job = %#v, want its RunAtLoad kept and its Mach service", job)
+		t.Errorf("chronod job = %#v, want its RunAtLoad forced on and its Mach service", job)
+	}
+	siri, ok := doc["LaunchDaemons"].(map[string]any)[siriactionsdKey].(map[string]any)
+	if !ok || siri["RunAtLoad"] != true || siri["MachServices"].(map[string]any)["com.apple.siri.VoiceShortcuts.xpc"] != true {
+		t.Errorf("siriactionsd job = %#v, want it back, eager, serving VoiceShortcuts.xpc", siri)
 	}
 	if doc["LaunchDaemons"].(map[string]any)[installerJobKey] == nil {
 		t.Error("installer job missing")
@@ -200,6 +212,9 @@ func repruneOldRoot(t *testing.T, stamp string) {
 	}
 	if _, ok := disabled["com.apple.chronod"]; ok {
 		t.Error("chronod still in disabled.plist")
+	}
+	if _, ok := disabled["com.apple.siriactionsd"]; ok {
+		t.Error("siriactionsd still in disabled.plist")
 	}
 	if b, _ := os.ReadFile(filepath.Join(xpc, ".launchd.pruned")); string(b) != launchdPruneVersion {
 		t.Errorf("stamp = %q", b)
