@@ -60,12 +60,12 @@ final class DebugLogs {
 
     /** The first open of a debug build: ask where the logs go. */
     static void pick(Activity a) {
-        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             a.startActivityForResult(pick, PICK);
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
             Log.w(TAG, "cannot open the folder picker", e);
         }
     }
@@ -73,18 +73,22 @@ final class DebugLogs {
     /** The folder's pick came back: keep its permission, and begin capturing. */
     static void onPicked(Activity a, int requestCode, Intent data) {
         if (requestCode != PICK || data == null || data.getData() == null) return;
-        Uri uri = data.getData();
         try {
-            a.getContentResolver().takePersistableUriPermission(uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        } catch (SecurityException e) {
-            Log.w(TAG, "cannot keep the folder's permission (logs last for this run only)", e);
+            Uri uri = data.getData();
+            try {
+                a.getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            } catch (Throwable e) {
+                Log.w(TAG, "cannot keep the folder's permission (logs last for this run only)", e);
+            }
+            prefs(a).edit().putString(KEY_TREE, uri.toString()).apply();
+            tree = uri;
+            Log.i(TAG, "logs will go to " + uri);
+            start(a.getApplicationContext());
+        } catch (Throwable e) {
+            Log.w(TAG, "could not begin capturing logs", e);
         }
-        prefs(a).edit().putString(KEY_TREE, uri.toString()).apply();
-        tree = uri;
-        Log.i(TAG, "logs will go to " + uri);
-        start(a.getApplicationContext());
     }
 
     /** Set the crash handler, and where a folder is already chosen, begin capturing. */
@@ -99,7 +103,7 @@ final class DebugLogs {
                 Log.i(TAG, "debug build: capturing logs to " + tree);
                 start(c.getApplicationContext());
             }
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
             Log.w(TAG, "DebugLogs.init", e);
         }
     }
@@ -147,7 +151,7 @@ final class DebugLogs {
                 }
             }
             if (out != null) try { out.close(); } catch (Exception ignore) { }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.w(TAG, "the logcat stream ended", e);
         } finally {
             if (p != null) p.destroy();
@@ -156,7 +160,6 @@ final class DebugLogs {
 
     /** An archive of everything (LogShare) at once, and every BUNDLE_EVERY_MS. */
     private static void bundleLoop(Context c) {
-        bundle(c, "bundle");
         while (running) {
             try {
                 Thread.sleep(BUNDLE_EVERY_MS);
@@ -168,7 +171,7 @@ final class DebugLogs {
         }
     }
 
-    /** An uncaught exception: where it came from, and an archive of everything beside it. */
+    /** An uncaught exception: written fast (just the stack, no heavy archive) so the old handler still runs. */
     private static void crash(Context c, Thread t, Throwable e) {
         try {
             if (tree != null) {
@@ -177,14 +180,15 @@ final class DebugLogs {
                 s.append(new Date().toString()).append('\n');
                 try {
                     s.append(SettingsActivity.device(c)).append('\n');
-                } catch (Exception ignore) { }
+                } catch (Throwable ignore) { }
                 e.printStackTrace(new PrintWriter(s));
                 write(c, "crash-" + stamp() + ".log", "text/plain", s.toString().getBytes(StandardCharsets.UTF_8));
-                bundle(c, "crash");
             }
-        } catch (RuntimeException ignore) {  // the crash must still reach the old handler
+        } catch (Throwable ignore) {  // the crash must still reach the old handler
         }
-        if (prevHandler != null) prevHandler.uncaughtException(t, e);
+        if (prevHandler != null) {
+            try { prevHandler.uncaughtException(t, e); } catch (Throwable ignore) { }
+        }
     }
 
     // --- into the folder (a document tree; no AndroidX: DocumentsContract and ContentResolver) ---
@@ -200,7 +204,7 @@ final class DebugLogs {
                 byte[] buf = new byte[64 << 10];
                 for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.w(TAG, "cannot write a " + prefix + " archive", e);
         }
     }
@@ -212,7 +216,7 @@ final class DebugLogs {
             try (OutputStream out = c.getContentResolver().openOutputStream(doc)) {
                 out.write(b);
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.w(TAG, "cannot write " + name, e);
         }
     }
@@ -224,7 +228,7 @@ final class DebugLogs {
             Uri doc = DocumentsContract.createDocument(c.getContentResolver(), tree, mime, name);
             if (doc != null) track(c, name, doc);
             return doc;
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.w(TAG, "cannot create " + name + " in " + tree, e);
             return null;
         }
@@ -243,7 +247,7 @@ final class DebugLogs {
             if (parts.length == 2)
                 try {
                     DocumentsContract.deleteDocument(c.getContentResolver(), Uri.parse(parts[1]));
-                } catch (Exception ignore) { }  // already gone, say
+                } catch (Throwable ignore) { }  // already gone, say
         }
         StringBuilder s = new StringBuilder();
         for (String line : lines) s.append(line).append('\n');
