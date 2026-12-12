@@ -40,12 +40,50 @@ Still open in v0.5 and on `main`:
 - **iOS shows Wi-Fi off and no cellular service.** iOS reaches the Internet through Android's
   connection whatever these show (#96): try a page in Safari. iOS has no cellular modem; showing
   Android's Wi-Fi in iOS is #235.
-- **No network in some apps, or in all of iOS**: #210.
+- **No network in some apps, or in all of iOS**: #210. The guest side's DNS bridge daemon
+  (`idroid-dns`, built from `guest/dns/` by `scripts/build-dns.sh`) is the missing piece: the
+  script needs Xcode (`xcrun -sdk iphoneos clang -arch arm64e`, then `codesign -s -`), so a build
+  made on Windows ships no `assets/daemons/idroid-dns` for `fwprep job` to register, and apps
+  that resolve through Network.framework never get an answer. ikernel's own resolver
+  (`resolve4` in `kernel/bsd_net.cpp`) is intact. Building the bridge on a Mac and repackaging
+  the app restores it. This fork bundles the daemon and the other three guest binaries from the
+  official release APK, so its Windows builds ship them (below).
 - **Photos draws a photo black at full size** (its thumbnail draws): #193.
 - **Android's navigation gestures get in the way of iOS's** swipe up from the bottom and its
   swipes down from the top: #87. For the Home Screen, v0.5 takes a Back gesture from the right
   edge of the screen, or the Back button. A swipe an iOS app takes from the right edge itself
   (Safari's forward) does not reach it for that.
+
+## This fork's Windows builds
+
+Upstream's CI builds the guest daemons on macOS and fails the release if any is missing, so its
+APKs carry them. A Windows build cannot (the guest daemons need the iOS SDK and `codesign`), so
+`scripts/build-apk.sh` finds nothing in `build/guest-*` and ships an APK with an empty
+`assets/daemons/`. That caused two problems here, both fixed:
+
+- **The first screen sat on "Starting iOS…" for two minutes.** `home-ready` is written by
+  `idroid-installd` (`guest/installer/`) when SpringBoard finishes starting; with the daemon absent
+  it is never written, so the panel waited out its 120-second ready window before showing the
+  desktop even though the host boots in about a second. This build stages the four guest binaries —
+  `idroid-installd`, `idroid-dns`, `iDroidAudio.driver`, `ISP.mediacapture` — taken from the
+  official v0.6 release APK (the same ad-hoc-signed arm64e binaries CI ships) into the paths
+  `build-apk.sh` packages, so the APK carries them and `GuestFiles` installs them into the root at
+  every boot. `PanelView.setBootReadyWindow` also shortens the ready window to 30 s on a boot that
+  is not the first.
+- **No sound and no camera.** The same staging restores `assets/audio/iDroidAudio.driver` and
+  `assets/camera/ISP.mediacapture`, which the Windows build had been missing.
+
+The binaries are iDroid's own GPL guest code, extracted for local use only; `build/` is git-
+ignored, so they are never committed.
+
+Seen in v246 logs and still open, separate from the boot time:
+
+- **Guest crash storm after the Home Screen shows.** The log fills with a PosterBoard restart loop
+  (`guest breakpoint (brk) signal 5`), WidgetKit control widgets trapping with `Can't create
+  CHSIntentReference … nilError` (WorldClock, Calculator, LauncherControl, BarcodeScanner,
+  HomeEnergy, Podcasts), and SpringBoard plus widgets killed by `host signal 9` — an external kill
+  from the Android side (low-memory killer or HyperOS), not from the guest. The desktop still comes
+  up; these are guest- and host-side and tracked separately.
 
 ## How long it takes
 

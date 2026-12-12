@@ -58,15 +58,15 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        DebugLogs.live("onCreate: enter");
         if (Setup.needed(this)) {  // a device not set up yet: the guide first
+            DebugLogs.live("onCreate: setup needed, opening SetupActivity");
             startActivity(new android.content.Intent(this, SetupActivity.class));
             finish();
             return;
         }
-        if (DebugFlags.DEBUG) {  // the debug build: the logs go where the user first chooses
-            DebugLogs.init(this);
-            if (!DebugLogs.hasTree(this)) DebugLogs.pick(this);
-        }
+        if (DebugFlags.DEBUG) DebugLogs.init(this);  // the debug build: every log goes to the app's own folder
+        DebugLogs.live("onCreate: debug logs initialized");
         BatteryLink.start(this);  // the phone's battery, for the iOS running here
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         // The whole screen, under the system bars and around a camera cutout, as the
@@ -76,6 +76,7 @@ public final class MainActivity extends Activity {
 
         audio = getSystemService(android.media.AudioManager.class);
         maxVolume = Math.max(1, audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
+        DebugLogs.live("onCreate: before PanelView");
         panel = new PanelView(this);
         link = new PanelLink(panel, this);
         panel.setLink(link);
@@ -83,24 +84,20 @@ public final class MainActivity extends Activity {
         // The watch's system has no daemon of ours to say its face is up (PanelView waits instead).
         if (!watch) homeReady = new HomeReady(this, panel);
         if (watch) setContentView(withWatchCase(panel)); else setContentView(panel);
+        DebugLogs.live("onCreate: after setContentView");
         if (Build.VERSION.SDK_INT >= 30) installImmersiveInsetsListener();
         applyImmersiveMode();
         if (Build.VERSION.SDK_INT >= 34) followBackGestures();
         else if (Build.VERSION.SDK_INT >= 33) takeBack();
         if (savedInstanceState == null) Installer.handle(this, getIntent());  // IPA files (InstallActivity)
         UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
+        DebugLogs.live("onCreate: done");
     }
 
     @Override
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
         Installer.handle(this, intent);
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (DebugFlags.DEBUG) DebugLogs.onPicked(this, requestCode, data);
     }
 
     /** A completed back with no left-edge gesture takes iOS Home, or leaves an empty panel. */
@@ -291,10 +288,12 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         applyImmersiveMode();
+        DebugLogs.live("onResume");
     }
 
     @Override
     protected void onPause() {
+        DebugLogs.live("onPause");
         View decor = getWindow().peekDecorView();
         if (decor != null) decor.removeCallbacks(reapplyImmersive);
         super.onPause();
@@ -314,22 +313,33 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        DebugLogs.live("onStart: enter");
         final android.content.Context app = getApplicationContext();
         final PanelLink startLink = link;
         final AudioLink startSound = new AudioLink();
         sound = startSound;
         new Thread(() -> {  // (it looks for a running system over the network first)
+            DebugLogs.bootStart();  // the boot timeline's t0: every bootMark() then says how long the boot has taken
             boolean first = Setup.firstBoot(app);  // before the boot: it makes what tells
+            panel.setBootReadyWindow(first);  // a boot that is not the first is up well inside the first's minutes
+            DebugLogs.bootMark("Setup.firstBoot done");
+            DebugLogs.live("boot thread: firstBoot done, Kernel.boot starting");
             Kernel.State state = Kernel.boot(app);
+            DebugLogs.bootMark("Kernel.boot -> " + state);
+            DebugLogs.live("boot thread: Kernel.boot -> " + state);
             int port = Kernel.panelPort;
             if (state != Kernel.State.FAILED && port > 0) {
                 startLink.start(port);
                 startSound.start(port + 1);
+                DebugLogs.bootMark("panel + sound links started on port " + port);
             }
             if (homeReady != null) homeReady.start();  // after the boot: a new one has removed what the last said
-            if (state == Kernel.State.FAILED)
+            DebugLogs.bootMark("boot thread: HomeReady watching");
+            if (state == Kernel.State.FAILED) {
+                DebugLogs.live("boot thread: boot FAILED");
                 panel.setStatus(Device.current(app).words(app.getString(R.string.status_failed)).toString(),
                         app.getString(R.string.status_failed_detail));
+            }
             else if (first) {
                 panel.clearFailure();  // a first boot on its way is not the failure the last one left
                 panel.setStatus(app.getString(R.string.status_first_boot), app.getString(R.string.status_first_boot_detail));
@@ -340,15 +350,19 @@ public final class MainActivity extends Activity {
         }, "boot").start();
         try { camera = new CameraLink(this); }
         catch (java.io.IOException e) { android.util.Log.w("iDroidCamera", "Cannot serve camera", e); }
+        DebugLogs.live("onStart: after CameraLink");
         haptics = HapticLink.open(this);
+        DebugLogs.live("onStart: after HapticLink");
         volume = new VolumeLink(new java.io.File(getFilesDir(), "volume.sock").getPath(), this::onGuestVolume);
         volume.start();
+        DebugLogs.live("onStart: after VolumeLink");
         audio.registerAudioDeviceCallback(deviceCallback, volumeHandler);
         volumeHandler.postDelayed(volumePoll, 1000);
         android.content.IntentFilter ringer = new android.content.IntentFilter(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(ringerMode, ringer, android.content.Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(ringerMode, ringer);
         startLink.ringer(audio.getRingerMode() == android.media.AudioManager.RINGER_MODE_NORMAL);
+        DebugLogs.live("onStart: done");
     }
 
     /**
@@ -381,6 +395,7 @@ public final class MainActivity extends Activity {
                 android.os.SystemClock.sleep(2000);
                 if (!Kernel.ended()) continue;
                 String why = Kernel.why(app);
+                DebugLogs.live("boot-watch: the system ended; ikernel's last word: " + why);
                 Kernel.report(boot, () -> panel.showFailure(  // unless a later boot took over
                         Device.current(app).words(app.getString(R.string.status_failed)).toString(),
                         why != null ? why : app.getString(R.string.status_failed_detail)));
@@ -444,6 +459,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        DebugLogs.live("onStop: enter");
         if (camera != null) { camera.close(); camera = null; }
         if (haptics != null) { haptics.close(); haptics = null; }
         volumeHandler.removeCallbacks(volumePoll);
@@ -455,6 +471,7 @@ public final class MainActivity extends Activity {
         if (homeReady != null) homeReady.stop();
         link = new PanelLink(panel, this);
         panel.setLink(link);
+        DebugLogs.live("onStop: done");
         super.onStop();
     }
 }

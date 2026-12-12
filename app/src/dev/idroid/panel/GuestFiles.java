@@ -30,6 +30,7 @@ final class GuestFiles {
     private GuestFiles() { }
 
     static void install(Context c, File root) {
+        DebugLogs.bootMark("guestfiles: install enter (" + (Device.current(c) == Device.PHONE ? "PHONE" : "WATCH") + ")");
         if (Device.current(c) != Device.PHONE) {  // the daemons and the driver are built for iOS
             // fwprep's part of an update all the same: its daemon lists and the cache's code
             // patches for a root an older build prepared (iDroid's own jobs it leaves out there).
@@ -38,17 +39,27 @@ final class GuestFiles {
             return;
         }
         copy(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
+        DebugLogs.bootMark("guestfiles: audio driver copied");
         copy(c, "assets/daemons/", new File(root, "usr/libexec"));
+        DebugLogs.bootMark("guestfiles: daemons copied");
         daemonJobs(c, root);
+        DebugLogs.bootMark("guestfiles: daemon jobs done");
         shallowFramebuffer(root);
+        DebugLogs.bootMark("guestfiles: framebuffer plist done");
         timeZone(root);
+        DebugLogs.bootMark("guestfiles: timezone done");
         registry(c, root);
+        DebugLogs.bootMark("guestfiles: registry done");
         camera(c, root);
+        DebugLogs.bootMark("guestfiles: camera step done");
     }
 
     private static void camera(Context c, File root) {
         File staging = new File(c.getFilesDir(), "camera-provider");
-        if (copy(c, "assets/camera/", staging) == 0) return;
+        if (copy(c, "assets/camera/", staging) == 0) {
+            DebugLogs.bootMark("guestfiles: camera step skipped (no camera files in the package)");
+            return;
+        }
         try {
             org.json.JSONObject lenses = CameraLink.capabilities(c);
             File inventory = new File(c.getFilesDir(), "camera-capabilities.json");
@@ -67,7 +78,11 @@ final class GuestFiles {
                     new File(staging, "ISP.mediacapture").getPath(), inventory.getPath())
                     .redirectErrorStream(true)
                     .redirectOutput(new File(c.getFilesDir(), "fwprep-camera.log")).start();
-            if (!p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) {
+            long fwT0 = System.currentTimeMillis();
+            boolean timedOut = !p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS);
+            DebugLogs.bootMark("guestfiles: fwprep camera "
+                    + (timedOut ? "TIMED OUT after 30s" : "exit " + p.exitValue() + " in " + (System.currentTimeMillis() - fwT0) + "ms"));
+            if (timedOut) {
                 p.destroyForcibly();
                 Log.w(TAG, "Camera preparation timed out");
             } else if (p.exitValue() != 0) Log.w(TAG, "Camera preparation failed (files/fwprep-camera.log)");
@@ -128,7 +143,11 @@ final class GuestFiles {
                     .redirectErrorStream(true)
                     .redirectOutput(new File(root.getParentFile(), "fwprep-registry.log"))
                     .start();
-            if (!p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) p.destroy();
+            long fwT0 = System.currentTimeMillis();
+            boolean timedOut = !p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS);
+            DebugLogs.bootMark("guestfiles: fwprep registry "
+                    + (timedOut ? "TIMED OUT after 30s" : "exit " + p.exitValue() + " in " + (System.currentTimeMillis() - fwT0) + "ms"));
+            if (timedOut) p.destroy();
             else if (p.exitValue() != 0) Log.w(TAG, "fwprep registry failed (files/fwprep-registry.log)");
         } catch (IOException e) {
             Log.w(TAG, "cannot make the registry again", e);
@@ -183,7 +202,11 @@ final class GuestFiles {
                     .redirectErrorStream(true)
                     .redirectOutput(new File(root.getParentFile(), "fwprep-job.log"))
                     .start();
-            if (!p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) p.destroy();
+            long fwT0 = System.currentTimeMillis();
+            boolean timedOut = !p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS);
+            DebugLogs.bootMark("guestfiles: fwprep job "
+                    + (timedOut ? "TIMED OUT after 30s" : "exit " + p.exitValue() + " in " + (System.currentTimeMillis() - fwT0) + "ms"));
+            if (timedOut) p.destroy();
             else if (p.exitValue() != 0) Log.w(TAG, "fwprep job failed (files/fwprep-job.log)");
         } catch (IOException e) {
             Log.w(TAG, "cannot register guest daemons", e);

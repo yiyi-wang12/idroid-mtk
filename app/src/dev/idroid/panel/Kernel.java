@@ -46,14 +46,22 @@ final class Kernel {
 
     /** Boots iOS unless it is running already (from this or an earlier app process). */
     static synchronized State boot(Context c) {
+        DebugLogs.bootMark("Kernel.boot: enter");
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
-        if (process != null && process.isAlive()) return State.RUNNING;
+        if (process != null && process.isAlive()) {
+            DebugLogs.bootMark("Kernel.boot: ikernel is alive already - reusing the running system");
+            return State.RUNNING;
+        }
         panelPort = savedPort(c);  // of a system an earlier app process booted
-        if (panelAnswers()) return State.RUNNING;
+        if (panelAnswers()) {
+            DebugLogs.bootMark("Kernel.boot: a panel already answers on the saved port - reusing that system");
+            return State.RUNNING;
+        }
         synchronized (bootLock) {
             killAll();  // what is left of a boot that no longer serves the panel
             ++generation;  // a watcher of the last boot's end belongs to that one, not this
         }
+        DebugLogs.bootMark("Kernel.boot: old processes cleared");
         File home = home(c);
         java.util.List<String> extra = lines(new File(home, "ikernel.args"));
         Integer override = overridePort(extra);
@@ -67,9 +75,11 @@ final class Kernel {
         cmd.add("--battery-socket");
         cmd.add(BatteryLink.socketPath(c).getPath());
         GuestFiles.install(c, new File(home, "root"));  // the speaker's driver, the app installer, an 8-bit framebuffer
+        DebugLogs.bootMark("Kernel.boot: guest files installed");
         // Hardware rendering, where the GPU's host starts.
         boolean phone = Device.current(c) == Device.PHONE;
         java.util.List<String> gpu = Gpu.start(c, home);
+        DebugLogs.bootMark("Kernel.boot: GPU step done (" + gpu.size() + " options)");
         cmd.addAll(gpu);
         if (phone && gpu.isEmpty()) {
             // Drawn on the CPU, going Home from an app can abort backboardd ("found !=
@@ -98,6 +108,7 @@ final class Kernel {
                     .start();
             panelPort = port;
             savePort(c, port);
+            DebugLogs.bootMark("Kernel.boot: ikernel started on port " + port);
             Log.i(TAG, "booted: " + ikernel);
             return State.RUNNING;
         } catch (IOException e) {

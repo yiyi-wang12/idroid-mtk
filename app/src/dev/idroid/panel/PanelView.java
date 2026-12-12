@@ -76,9 +76,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private static final float SPLASH_WIDTH = 0.22f;
     /** How long iOS may take to say it is ready, once there (the first boot of a Data volume takes minutes). */
     private static final long READY_AT_LATEST_MS = 120_000;
+    /** A boot that is not the first: the system is already prepared, so it is up well inside the first boot's minutes. */
+    private static final long WARM_READY_MS = 30_000;
     /** A watch's system has nothing of ours in it to say so: it is taken to be up this long after it is there. */
     private static final long WATCH_READY_MS = 45_000;
-    private final long readyAtLatest;
+    private volatile long readyAtLatest;
     /**
      * After iOS's word: frames that stop for QUIET_MS have taken the Apple logo away; ones that
      * keep coming have after MOVING_MS; with none at all it is gone NO_FRAMES_MS after the word.
@@ -153,6 +155,16 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         status = line;
         statusDetail = detail;
         draw();
+    }
+
+    /**
+     * The ready window for this boot. The first boot of a Data volume takes minutes (49 apps to
+     * move); a boot after it has a system already prepared and is up well inside that. A watch has
+     * nothing of ours in it to say it is ready, so it keeps its own window.
+     */
+    void setBootReadyWindow(boolean firstBoot) {
+        if (watch) return;
+        readyAtLatest = firstBoot ? READY_AT_LATEST_MS : WARM_READY_MS;
     }
 
     /** The boot ended before the Home Screen: the reason takes the screen, frames or not. */

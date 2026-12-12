@@ -76,14 +76,19 @@ final class Gpu {
     static List<String> start(Context c, File home) {
         String libs = c.getApplicationInfo().nativeLibraryDir;
         File host = new File(libs, HOST);
-        if (!host.exists() || new File(home, "no-gpu").exists()) return Collections.emptyList();
+        if (!host.exists() || new File(home, "no-gpu").exists()) {
+            DebugLogs.bootMark("gpu: skipped (no gpu-host binary, or a no-gpu file)");
+            return Collections.emptyList();
+        }
         File dir = new File(home, "gpu"), log = new File(home, "gpu-host.log");
         new File(dir, "tmp").mkdirs();
         try {
             if (!installBundle(c, Device.current(c) == Device.WATCH ? WATCH_BUNDLE : BUNDLE,
                     new File(home, "root/System/Library/Extensions/reims-graphics.bundle"))) {
+                DebugLogs.bootMark("gpu: no bundle for this device - CPU drawing");
                 return Collections.emptyList();  // a package without this device's bundle
             }
+            DebugLogs.bootMark("gpu: bundle installed");
             log.delete();
             boolean watch = Device.current(c) == Device.WATCH;
             boolean stuck = false;
@@ -111,8 +116,10 @@ final class Gpu {
                 Collections.addAll(cmd, "--display", libs + "/libidroidrelay.so", SOCKET);
                 long from = log.length();
                 Process p = launch(cmd, dir, log, small);
+                DebugLogs.bootMark("gpu: host launched with " + driverName(id) + (small ? " (small floor)" : ""));
                 // It listens once it has its device: a moment where there is one.
                 if (listens(p, log, from, SOCKET)) {
+                    DebugLogs.bootMark("gpu: host listening with " + driverName(id));
                     Log.i(TAG, "the GPU's host is up (" + driverName(id)
                             + (small ? ", for the apps alone" : "") + ")");
                     remember(c, home, id);
@@ -121,13 +128,17 @@ final class Gpu {
                     return o;
                 }
                 boolean ended = end(p);
+                DebugLogs.bootMark("gpu: host with " + driverName(id) + " did not start ("
+                        + (ended ? "it ended" : "it is stuck; no other driver is tried") + ")");
                 Log.w(TAG, "the GPU's host did not start with " + driverName(id));
                 // One that has not ended may still hold the socket: no other is tried.
                 if (!ended) { stuck = true; break; }
             }
             Log.w(TAG, "no GPU's host (files/gpu-host.log): drawing on the CPU");
+            DebugLogs.bootMark("gpu: no host of any driver - CPU drawing");
         } catch (IOException | InterruptedException e) {
             Log.w(TAG, "no GPU's host: drawing on the CPU", e);
+            DebugLogs.bootMark("gpu: failed - CPU drawing (" + e + ")");
         }
         return Collections.emptyList();
     }
