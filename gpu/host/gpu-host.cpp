@@ -781,10 +781,18 @@ class Host {
   void service_loop() {
     const uint64_t data = RGFX_CONTROL_RING_DATA_SIZE;
     uint64_t serviced = 0;
+    // Wake on this timer as well as on a control IRQ. The queue scan below is the only thing
+    // that advances a client's wakes, and it runs only from here. A completion posted to a
+    // queue's completion ring while the guest has that ring unarmed raises no interrupt, so on
+    // IRQs alone the scan waits for an unrelated control event -- which stalled a guest's
+    // WaitCompletions for ~60 s on Mali. With a live IRQ the predicate below returns early and
+    // the timer never fires; it only runs an (empty, cheap) scan when the system is quiet, and
+    // bounds that wait to one frame-ish period.
+    constexpr auto kWakePoll = std::chrono::milliseconds(20);
     for (;;) {
       {
         std::unique_lock<std::mutex> hold(irq_lock_);
-        irq_changed_.wait(hold, [&] { return raised_ != serviced; });
+        irq_changed_.wait_for(hold, kWakePoll, [&] { return raised_ != serviced; });
         serviced = raised_;
       }
       for (;;) {
