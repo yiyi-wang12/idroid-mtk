@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: iDroid <idroid@localhost>
+Date: Mon, 14 Dec 2026 08:56:20 +0800
+Subject: [PATCH] The pipeline cache's blob is written while a creation runs
+
+A driver whose vkCreateComputePipelines takes tens of seconds (Mali-G925's
+variable_blur variants) holds Caches::creations for its whole run. The reaper's
+look needs that lock exclusive, so while the burst of variants runs the look is
+skipped and the run's pipelines stay out of the blob; a kill during the burst
+loses all of it, and the next run recompiles every variant.
+
+vkGetPipelineCacheData is the driver's own snapshot of the cache, safe beside a
+creation by the spec, so the look now writes the blob without the lock where the
+cache has grown (Caches::write_grown). look_in asks for the look at once while a
+creation runs, and the look writes the grown blob instead of skipping. The
+bound's replacement and the reap stay with the locked look, which creation quiet
+grants. So a compile's pipelines reach the blob in the run that made them, and a
+kill during the burst loses only what the last such write predates.
+
+Upstream-Status: Pending
+Signed-off-by: iDroid <idroid@localhost>
+---
+ crates/metal2vulkan-runtime/src/cache.rs | 64 ++++++++++++++++++++++--
+ 1 file changed, 60 insertions(+), 4 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/cache.rs b/crates/metal2vulkan-runtime/src/cache.rs
+index 784988530109433f64f2b74df188c825c6b91c6e..d9b393edb07537a3c7f5117dbd4bb7ff04905947 100644
+--- a/crates/metal2vulkan-runtime/src/cache.rs
++++ b/crates/metal2vulkan-runtime/src/cache.rs
+@@ -23,7 +23,11 @@
+ //! appended to, once creation is quiet (no creation running and none for [`QUIET_NANOS`]) after a
+ //! creation: at most once a quiet period, and only where the size the driver gives grew by at
+ //! least a quarter ([`WRITE_GROWTH_QUARTERS`]) since the last write, so a run that makes nothing
+-//! new writes nothing. The reaper's end,
++//! new writes nothing. A creation that runs long — a driver's compile of tens of seconds — does
++//! not keep this run's pipelines out of the blob: where the cache has grown and a creation runs,
++//! the reaper reads the data without the lock and writes it ([`Caches::write_grown`]), so the
++//! compile's pipelines reach the blob in the run that made them, and a kill during the burst loses
++//! only what the last such write predates. The reaper's end,
+ //! at a quiesce or at the device's teardown, writes it once more where the size changed at all,
+ //! so a process that ends after a quiesce, with no drop, keeps what it made: where a creation
+ //! still runs, it waits for it until the quiesce's deadline, past which it is skipped and counted
+@@ -47,6 +51,9 @@
+ //! (`Metrics::pipeline_cache_lock_wait_nanos`). Vulkan lets a thread read an internally
+ //! synchronized cache's data while another creates through it, but Intel's Windows driver
+ //! (101.2145) for the UHD Graphics 630 has faulted inside `vkGetPipelineCacheData` so.
++//! [`Caches::write_grown`] is the one read that does not exclude creations: it reads the data
++//! while a creation runs, so a compile of tens of seconds does not keep its pipelines out of the
++//! blob, and it takes that driver's fault as the known cost where it occurs.
+ //!
+ //! The cache holds at most [`PIPELINE_CACHE_BOUND`]: a cache past it when the reaper looks is
+ //! replaced by a fresh, empty one that creations take from then on, and destroyed once no creation
+@@ -1733,14 +1740,17 @@ impl Caches {
+     }
+ 
+     /// When the reaper is to look at the cache ([`Caches::look`]), at `now` in nanoseconds of
+-    /// [`host_time`]: none where no creation ended since its last look; else once creation has
+-    /// been quiet, no creation running and none ending, for [`QUIET_NANOS`], zero once it has.
++    /// [`host_time`]: none where no creation ended since its last look; else zero once a creation
++    /// runs, where the look writes the blob without the lock, or once creation has been quiet,
++    /// no creation running and none ending, for [`QUIET_NANOS`].
+     pub(crate) fn look_in(&self, now: u64) -> Option<Duration> {
+         if !self.grown.load(SeqCst) {
+             return None;
+         }
+         if self.creating.load(SeqCst) > 0 {
+-            return Some(Duration::from_nanos(QUIET_NANOS));
++            // A creation runs: look now, where the blob is written without the lock. A compile
++            // that runs for a minute would otherwise keep this run's pipelines out of the cache.
++            return Some(Duration::ZERO);
+         }
+         let quiet = self.created.load(Relaxed).saturating_add(QUIET_NANOS);
+         Some(Duration::from_nanos(quiet.saturating_sub(now)))
+@@ -1787,6 +1797,12 @@ impl Caches {
+         self.look_hold.pass();
+         let Some(alone) = self.alone() else {
+             counters.pipeline_cache_look_skipped();
++            // A creation runs: write the blob where the cache grew, without the lock, so a compile
++            // that runs for a minute does not keep this run's pipelines out of it. The look is
++            // done, so the mark is cleared; the next creation sets it again.
++            self.grown.store(false, SeqCst);
++            // SAFETY: the caller's contract.
++            unsafe { self.write_grown(device, counters) };
+             return;
+         };
+         self.grown.store(false, SeqCst);
+@@ -1853,6 +1869,46 @@ impl Caches {
+         Some((path, data, size))
+     }
+ 
++    /// The blob where the cache grew, written without [`Caches::creations`]: a compile that runs
++    /// for a minute keeps the lock, and this run's pipelines should still reach the blob. The
++    /// driver's `vkGetPipelineCacheData` is its own snapshot, safe beside a creation by the spec,
++    /// so this asks no creation to stop; Intel's Windows driver's fault inside it (the module's
++    /// note) is the one known exception, taken as the cost of the compile's pipelines reaching the
++    /// blob. The bound's replacement and the reap stay with [`Caches::look`], which creation quiet
++    /// grants; here only the blob is written, where it grew by [`WRITE_GROWTH_QUARTERS`] since the
++    /// last write.
++    ///
++    /// # Safety
++    ///
++    /// `device` is the device of the caches.
++    pub(crate) unsafe fn write_grown(&self, device: &ash::Device, counters: &Counters) {
++        let Some(path) = self.blob_to_write() else {
++            return;
++        };
++        let (current, written) = {
++            let pipelines = lock(&self.pipelines);
++            (pipelines.current.clone(), pipelines.written)
++        };
++        let Some(current) = current else {
++            return;
++        };
++        // SAFETY: the cache is the device's.
++        let size = unsafe { data_size(device, current.0) };
++        if !(size > written
++            && size >= written.saturating_add(written / 4 * WRITE_GROWTH_QUARTERS))
++        {
++            return;
++        }
++        #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
++        counters.read_cache_data();
++        // SAFETY: the cache is the device's, and the data is the driver's own snapshot.
++        let data = match unsafe { device.get_pipeline_cache_data(current.0) } {
++            Ok(data) => data,
++            Err(_) => return,
++        };
++        self.write(path, &data, size, counters);
++    }
++
+     /// Destroys each replaced cache that no creation holds.
+     ///
+     /// # Safety

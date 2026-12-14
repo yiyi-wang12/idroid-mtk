@@ -98,12 +98,12 @@ final class Gpu {
             for (String id : drivers(c, home)) {
                 // The Mali compat layer stands in for a descriptor extension the GPU lacks. On
                 // the G925 the full floor's window server stalls its pipeline builds for ~60 s at
-                // a time (backboardd on command 0x107, one frame per minute), which freezes the UI
-                // and takes the editor down while typing; the small floor keeps the window server
-                // on the CPU's drawing (no liquid glass, but stable) while apps draw with the GPU.
-                // Full-floor and the glass wait on the translator's pre-warmed pipeline cache or
-                // true dual-source blending.
-                boolean small = pass == 1 || (id.equals("mali") && !watch);
+                // a time (backboardd on command 0x107), which froze the UI while typing, so the
+                // small floor kept it on the CPU's drawing (no liquid glass, but stable). The
+                // translator now writes its pipeline cache while a slow creation runs, so the full
+                // floor's variants persist across restarts and the glass can come back; a watch's
+                // second pass still drops to the small floor.
+                boolean small = pass == 1;
                 // The frames go to this app's window through the relay the package carries for a
                 // host of another user (the development boot's): for this one it only connects.
                 // For debugging, a file gpu-host.args beside the root, one argument a line: the
@@ -173,7 +173,7 @@ final class Gpu {
             boolean stuck = false;
             for (int pass = 0; pass < (watch ? 2 : 1) && !stuck; pass++)
             for (String id : drivers(c, null)) {
-                boolean small = pass == 1 || (id.equals("mali") && !watch);  // start()'s rule
+                boolean small = pass == 1;  // start()'s rule
                 List<String> cmd = new ArrayList<>();
                 cmd.add(host.getPath());
                 cmd.addAll(driver(c, id));
