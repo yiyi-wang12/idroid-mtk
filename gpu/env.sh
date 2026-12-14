@@ -14,10 +14,18 @@ GPU_OUT=$REPO/build/gpu
 GPU_DEV=/data/local/tmp/idroid-gpu
 NDK=${ANDROID_NDK:-$HOME/dev/env/android-sdk/ndk/29.0.14206865}
 NDK_BIN=$(echo "$NDK"/toolchains/llvm/prebuilt/*/bin)
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK_BIN/aarch64-linux-android33-clang
-export CC_aarch64_linux_android=$NDK_BIN/aarch64-linux-android33-clang
-export CXX_aarch64_linux_android=$NDK_BIN/aarch64-linux-android33-clang++
-export AR_aarch64_linux_android=$NDK_BIN/llvm-ar
+# rustc's host and the cc crate exec Win32 images. The NDK's extensionless clang
+# wrappers are shell scripts those tools cannot run; the .cmd batch wrappers beside
+# them are, and llvm-ar is llvm-ar.exe there. Everywhere else the extensionless
+# names are the tools themselves.
+case $(uname -s 2>/dev/null) in
+    MINGW* | MSYS* | CYGWIN* | Windows*) WRAP=.cmd; EXE=.exe ;;
+    *) WRAP=; EXE= ;;
+esac
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK_BIN/aarch64-linux-android33-clang$WRAP
+export CC_aarch64_linux_android=$NDK_BIN/aarch64-linux-android33-clang$WRAP
+export CXX_aarch64_linux_android=$NDK_BIN/aarch64-linux-android33-clang++$WRAP
+export AR_aarch64_linux_android=$NDK_BIN/llvm-ar$EXE
 
 # gpu_target: where iOS lives on the device, as scripts/device.sh has it: IDROID_TARGET=shell
 # (/data/local/tmp/idroid, adb's shell user; the default) or app (the app's data directory,
